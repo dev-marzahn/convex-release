@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   # The release workflow runs these checks before it publishes.
   workflow_call:
     inputs:
@@ -40,12 +41,14 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run ready
       - name: Verify the example's migrations against the base branch
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         working-directory: examples/basic
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}
         # The built CLI directly: `bun install` ran before the build, so Bun
         # didn't link the package's bin (its target didn't exist yet), and
         # `bunx convex-release` would look for an unscoped package on npm.
-        run: node ../../packages/convex-release/dist/cli.mjs verify
+        run: node ../../packages/convex-release/dist/cli.mjs verify --base "$BASE"
 
   e2e:
     name: End-to-end upgrades
