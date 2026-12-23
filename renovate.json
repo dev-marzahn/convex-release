@@ -1,0 +1,6 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>dev-marzahn/conventions"],
+  "enabledManagers": ["github-actions"],
+  "packageRules": [{ "matchDepTypes": ["!action", "!workflow"], "enabled": false }]
+}
