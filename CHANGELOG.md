@@ -4,6 +4,8 @@ This project follows [Epoch Semantic Versioning](https://antfu.me/posts/epoch-se
 
 ## Unreleased
 
+## 100.3.0 (2026-12-23)
+
 - Both images apply a release under the version in the environment variable `APP_VERSION`, when it's set and not empty: `CONVEX_RELEASE_VERSION` and the backup's file name carry it. Without it, the version still comes from the app's `package.json`. Setting it on a nightly image makes that image a release without a rebuild. A build `FROM` any of the four images clears the value the base image carries.
 
 ## 100.2.1 (2026-11-19)
