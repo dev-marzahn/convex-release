@@ -495,7 +495,7 @@ try {
 let backend: ChildProcess | undefined;
 let failed = false;
 run(mode, settings, {
-  release: { version: readManifest()?.version, relaxed: existsSync(RELAXED_FILE) },
+  release: { version: process.env.APP_VERSION || readManifest()?.version, relaxed: existsSync(RELAXED_FILE) },
   readCredentials,
   startBackend() {
     const child = spawn('./run_backend.sh', { stdio: 'inherit' });

@@ -7,114 +7,36 @@
 //   bun run e2e steps oneshot   only these
 //
 // Needs Docker. Builds the package first (`vp run -r build`).
-import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+import {
+  appImage,
+  BACKEND_IMAGE,
+  BASE_IMAGE_VERSION,
+  buildApp,
+  buildAppFromDockerfile,
+  buildBaseImagesCarryingAppVersion,
+  docker,
+  imageEnv,
+  PACKAGE_MANAGERS,
+  packTarball,
+  PREFIX,
+  ROOT,
+  sh,
+  type Base,
+  type PackageManager,
+  type TarballsByPackage,
+} from './images.ts';
+
 const SECRET = '4361726e697461732c206c69746572616c6c79206d65616e696e6720226c6974';
-const PREFIX = 'convex-release-e2e';
 const PORT = 37300;
 const URL = `http://127.0.0.1:${PORT}`;
-/** The backend the images pin, for the stock backend in the one-shot scenario. */
-const BACKEND_IMAGE = /^ARG BACKEND_IMAGE=(\S+)$/m.exec(readFileSync(join(ROOT, 'images/Dockerfile'), 'utf8'))![1]!;
 
-function sh(cmd: string, args: string[], options: SpawnSyncOptions = {}): string {
-  const result = spawnSync(cmd, args, { encoding: 'utf8', ...options });
-  if (result.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed:\n${String(result.stderr ?? '').slice(-3000)}`);
-  return String(result.stdout ?? '');
-}
-const docker = (...args: string[]) => sh('docker', args);
 const log = (message: string) => console.log(message);
-
-// ---------------------------------------------------------------- images ---
-
-function buildImages() {
-  log('building the package and base images');
-  sh('bun', ['run', 'build'], { cwd: ROOT });
-  for (const target of ['combined', 'oneshot']) {
-    docker('build', '-q', '-f', 'images/Dockerfile', '--target', target, '-t', `${PREFIX}:${target}`, ROOT);
-  }
-}
-
-/** Package managers the image build supports besides Bun, with the command that writes their lockfile. */
-const PACKAGE_MANAGERS = {
-  npm: { lock: 'npm install --package-lock-only --no-audit --no-fund' },
-  // pnpm refuses dependency build scripts nobody approved, as it would on the user's machine.
-  pnpm: { packageManager: 'pnpm@12.18.0', lock: 'corepack pnpm install --lockfile-only', files: { 'pnpm-workspace.yaml': 'allowBuilds:\n  esbuild: true\n' } },
-  // Yarn doesn't install peer dependencies; `init` adds convex-helpers for it.
-  yarn1: { packageManager: 'yarn@1.22.22', lock: 'corepack yarn install --ignore-scripts', peers: { 'convex-helpers': '^0.1.115' } },
-  yarn4: {
-    packageManager: 'yarn@4.18.1',
-    lock: 'corepack yarn install --mode=update-lockfile',
-    files: { '.yarnrc.yml': 'nodeLinker: node-modules\n' },
-    peers: { 'convex-helpers': '^0.1.115' },
-  },
-} as const;
-type PackageManager = keyof typeof PACKAGE_MANAGERS;
-
-/**
- * A standalone build context for a fixture app, as a user's repo would look.
- * With `pm`, the context gets that package manager's lockfile, and the image
- * is tagged `<version>-<pm>`.
- */
-function buildApp(version: string, base: 'combined' | 'oneshot', tarballs: Tarballs, pm?: PackageManager) {
-  const context = mkdtempSync(join(tmpdir(), `${PREFIX}-${version}-`));
-  try {
-    cpSync(join(ROOT, 'e2e/apps', version), context, { recursive: true, filter: (src) => !src.includes('node_modules') });
-    const catalog = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { catalog: Record<string, string> }).catalog;
-    const manifest = JSON.parse(readFileSync(join(context, 'package.json'), 'utf8')) as Record<string, unknown>;
-    for (const field of ['dependencies', 'devDependencies']) {
-      const deps = (manifest[field] ?? {}) as Record<string, string>;
-      for (const [name, range] of Object.entries(deps)) {
-        if (range === 'workspace:*') {
-          // Each workspace package goes in as its own tarball, as an npm install would bring it.
-          const tarball = tarballs[name];
-          if (!tarball) throw new Error(`${version} depends on workspace package ${name}, which the e2e doesn't pack`);
-          const file = `${name.replace(/^@[^/]+\//, '')}.tgz`;
-          cpSync(tarball, join(context, file));
-          deps[name] = `file:./${file}`;
-        } else if (range === 'catalog:') {
-          deps[name] = catalog[name]!;
-        }
-      }
-    }
-    const setup = pm ? PACKAGE_MANAGERS[pm] : undefined;
-    if (setup && 'packageManager' in setup) manifest.packageManager = setup.packageManager;
-    if (setup && 'peers' in setup) Object.assign(manifest.dependencies as Record<string, string>, setup.peers);
-    writeFileSync(join(context, 'package.json'), JSON.stringify(manifest, null, 2));
-    if (setup && 'files' in setup) for (const [file, content] of Object.entries(setup.files)) writeFileSync(join(context, file), content);
-    if (setup) {
-      // The lockfile, written by that package manager in a throwaway container. The container runs as root, so on
-      // Linux it hands what it wrote back to this user, or the cleanup below fails with EACCES.
-      const owner = process.getuid ? `${process.getuid()}:${process.getgid!()}` : '';
-      const lock = owner ? `${setup.lock} && chown -R ${owner} /app` : setup.lock;
-      docker('run', '--rm', '-v', `${context}:/app`, '-w', '/app', '-e', 'COREPACK_ENABLE_DOWNLOAD_PROMPT=0', 'node:24-trixie-slim', 'sh', '-c', lock);
-      rmSync(join(context, 'node_modules'), { recursive: true, force: true });
-    }
-    writeFileSync(join(context, 'Dockerfile'), `FROM ${PREFIX}:${base}\n`);
-    writeFileSync(join(context, '.dockerignore'), 'node_modules\n');
-    const tag = `${PREFIX}-app:${version}${base === 'oneshot' ? '-oneshot' : ''}${pm ? `-${pm}` : ''}`;
-    // --progress=plain puts the build step's output in the error, if it fails.
-    docker('build', ...(pm ? ['--progress=plain'] : ['-q']), '-t', tag, context);
-  } finally {
-    rmSync(context, { recursive: true, force: true });
-  }
-}
-
-/** Workspace packages the fixture apps depend on, by name: the path of each one's packed tarball. */
-type Tarballs = Record<string, string>;
-
-/** Packs the workspace package in `dir` (relative to the repo root) into its own temporary folder. */
-function packTarball(dir: string): string {
-  const out = mkdtempSync(join(tmpdir(), `${PREFIX}-pack-`));
-  sh('bun', ['pm', 'pack', '--destination', out, '--quiet'], { cwd: join(ROOT, dir) });
-  const file = sh('ls', [out]).trim().split('\n')[0]!;
-  return join(out, file);
-}
 
 // ------------------------------------------------------------- containers ---
 
@@ -159,7 +81,7 @@ async function runCombined(version: string, volume: string, extra: string[] = []
     '-v',
     `${PREFIX}-${volume}:/convex/data`,
     ...extra,
-    `${PREFIX}-app:${version}`,
+    appImage(version),
   );
   for (;;) {
     const state = docker('inspect', '-f', '{{.State.Health.Status}} {{.State.Running}} {{.State.ExitCode}}', name).trim().split(' ');
@@ -233,7 +155,7 @@ function applyOneshot(version: string, extra: string[] = []) {
       '-e',
       `INSTANCE_SECRET=${SECRET}`,
       ...extra,
-      `${PREFIX}-app:${version}-oneshot`,
+      appImage(version, 'oneshot'),
     ],
     { encoding: 'utf8' },
   );
@@ -258,7 +180,7 @@ async function bareBackend(version: string, volume = 'data') {
     `${PREFIX}-${volume}:/convex/data`,
     '--entrypoint',
     './run_backend.sh',
-    `${PREFIX}-app:${version}`,
+    appImage(version),
   );
   while (
     !(await fetch(`${URL}/version`).then(
@@ -279,6 +201,13 @@ async function getEnv(name: string, key = adminKey(), url = URL): Promise<string
   const r = (await res.json()) as { status: string; value: { value: string } | null; errorMessage?: string };
   if (r.status !== 'success') throw new Error(`reading ${name}: ${r.errorMessage}`);
   return r.value?.value;
+}
+
+const NIGHTLY_VERSION = '100.3.0+5.abc1234';
+
+async function expectAppliedVersion(version: string, key = adminKey()) {
+  const recorded = await getEnv('CONVEX_RELEASE_VERSION', key);
+  expect(recorded === version, `CONVEX_RELEASE_VERSION is ${recorded}, expected ${version}`);
 }
 
 /** Mounts e2e/hooks.mjs and names it as both hooks, or `fail` for one of them. */
@@ -303,6 +232,12 @@ const inBackups = (script: string) => docker('run', '--rm', '-v', `${BACKUPS}:/b
 
 /** The backup volume's files, sorted. */
 const listBackups = () => inBackups('ls -1 /backups').trim().split('\n').filter(Boolean).sort();
+
+function expectOneBackup(from: string, to: string) {
+  const files = listBackups();
+  expect(files.length === 1 && files[0]!.endsWith(`-${from}-to-${to}.zip`), `expected one backup from ${from} to ${to}, got: ${files.join(', ')}`);
+  log(`  backup: ${files[0]}`);
+}
 
 const backupHash = (file: string) => inBackups(`sha256sum /backups/${file}`).split(' ')[0]!;
 
@@ -730,7 +665,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     );
     const key = adminKey();
     expect(!`${first.all}\n${upgrade.all}`.includes(key), 'the admin key is in the logs');
-    expect((await getEnv('CONVEX_RELEASE_VERSION', key)) === '4.0.0', 'CONVEX_RELEASE_VERSION is not 4.0.0');
+    await expectAppliedVersion('4.0.0', key);
     log('  pre-push before the first push, post-apply before ready; both read the recorded version; the key is not logged');
   },
 
@@ -771,7 +706,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     const failed = applyOneshot('v4', hooks({ postApply: 'fail' }));
     expect(failed.status === 1, `a failing post-apply hook should exit 1, got ${failed.status}`);
     expectLines(failed.stdout.split('\n'), ['pass 2 (validation on): pushed', 'deploy failed: post-apply hook failed (exit 3)'], 'one-shot v4');
-    expect((await getEnv('CONVEX_RELEASE_VERSION', key)) === '4.0.0', 'one-shot v4 did not record its version');
+    await expectAppliedVersion('4.0.0', key);
     log('  one-shot: hooks get CONVEX_URL; a failing post-apply hook exits 1');
   },
 
@@ -799,8 +734,46 @@ const scenarios: Record<string, () => Promise<void>> = {
     const files = listBackups();
     expect(files.length === 2 && files[0] === taken[1] && files[1]!.endsWith('-3.0.0-to-4.0.0.zip'), `backups: ${files.join(', ')}`);
     const key = adminKey();
-    expect((await getEnv('CONVEX_RELEASE_VERSION', key)) === '4.0.0' && (await getEnv('CONVEX_RELEASE_BACKUP', key)) === undefined, 'records after v4');
+    await expectAppliedVersion('4.0.0', key);
+    expect((await getEnv('CONVEX_RELEASE_BACKUP', key)) === undefined, 'CONVEX_RELEASE_BACKUP not cleared after v4');
     log(`  ${files.join(', ')}; no backup without pending migrations`);
+  },
+
+  async appVersion() {
+    buildV1OnEarlierRelease('combined');
+    buildAppVersionImages('combined');
+    expectBaseVersionKeptApart('combined');
+    const start = async (version: string, recorded: string, extra: string[] = []) => {
+      const run = await runCombined(version, 'data', extra);
+      expect(run.healthy, `${version} failed:\n${run.log.join('\n')}`);
+      await expectAppliedVersion(recorded);
+      log(`  ${version}: ${recorded} recorded`);
+    };
+    await start('v1-earlier', '1.0.0');
+    await write('v1', 50);
+    await start('v4-nightly', NIGHTLY_VERSION, backups());
+    expectOneBackup('1.0.0', NIGHTLY_VERSION);
+    await start('v4', '4.0.0');
+    await start('v4-runtime', '4.0.0');
+  },
+
+  async appVersionOneshot() {
+    buildV1OnEarlierRelease('oneshot');
+    buildAppVersionImages('oneshot');
+    expectBaseVersionKeptApart('oneshot');
+    const key = await startBackend();
+    const deploy = async (version: string, recorded: string, extra: string[] = []) => {
+      const result = applyOneshot(version, extra);
+      expect(result.status === 0, `one-shot ${version} exited ${result.status}:\n${result.stdout}${result.stderr}`);
+      await expectAppliedVersion(recorded, key);
+      log(`  one-shot ${version}: ${recorded} recorded`);
+    };
+    await deploy('v1-earlier', '1.0.0');
+    await write('v1', 50, key);
+    await deploy('v4-nightly', NIGHTLY_VERSION, backups());
+    expectOneBackup('1.0.0', NIGHTLY_VERSION);
+    await deploy('v4', '4.0.0');
+    await deploy('v4-runtime', '4.0.0');
   },
 
   /**
@@ -844,7 +817,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     const fixed = await runCombined('v5', 'data', backups(3));
     expect(fixed.healthy, `v5 didn't recover:\n${fixed.log.join('\n')}`);
     const key = adminKey();
-    expect((await getEnv('CONVEX_RELEASE_VERSION', key)) === '5.0.0', 'CONVEX_RELEASE_VERSION after the fix');
+    await expectAppliedVersion('5.0.0', key);
     expect((await getEnv('CONVEX_RELEASE_BACKUP', key)) === undefined, 'CONVEX_RELEASE_BACKUP not cleared after success');
     expect(listBackups().length === 3 && (await check(key)).wellFormed === 300, 'data or backups after the fix');
     log('  v5 succeeds once fixed: version 5.0.0 recorded, backup record cleared');
@@ -871,7 +844,8 @@ const scenarios: Record<string, () => Promise<void>> = {
       records.length === 1 && records[0]!.name === 'migrations/0001_rename_body_to_text' && records[0]!.isDone,
       `the migrations component's records: ${JSON.stringify(records)}`,
     );
-    expect((await getEnv('CONVEX_RELEASE_VERSION', key)) === '2.0.0' && (await getEnv('CONVEX_RELEASE_BACKUP', key)) === undefined, 'records after restore');
+    await expectAppliedVersion('2.0.0', key);
+    expect((await getEnv('CONVEX_RELEASE_BACKUP', key)) === undefined, 'CONVEX_RELEASE_BACKUP set after the restore');
     log('  v2 restored from the backup: 120 messages, migration 0001 recorded as done');
 
     // The restored deployment upgrades again, as the original did.
@@ -925,19 +899,40 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 };
 
+function buildAppVersionImages(base: Base) {
+  buildAppFromDockerfile('v4-nightly', base, [`FROM ${appImage('v4', base)}`, `ENV APP_VERSION=${NIGHTLY_VERSION}`]);
+  buildAppFromDockerfile('v4-runtime', base, [`FROM ${PREFIX}:${base}-runtime`, `COPY --from=${appImage('v4', base)} /convex/app /convex/app`]);
+}
+
+function expectBaseVersionKeptApart(base: Base) {
+  for (const version of ['v4', 'v4-runtime']) {
+    const tag = appImage(version, base);
+    const kept = imageEnv(tag, 'CONVEX_RELEASE_IMAGE_VERSION');
+    const inherited = imageEnv(tag, 'APP_VERSION');
+    expect(kept === BASE_IMAGE_VERSION, `${tag}: CONVEX_RELEASE_IMAGE_VERSION is ${kept}, expected ${BASE_IMAGE_VERSION}`);
+    expect(inherited === '', `${tag}: APP_VERSION is ${inherited}, expected it empty`);
+  }
+}
+
+function buildV1OnEarlierRelease(base: Base) {
+  const published = `ghcr.io/dev-marzahn/convex-release${base === 'oneshot' ? '-oneshot' : ''}:100.2.1-runtime`;
+  buildAppFromDockerfile('v1-earlier', base, [`FROM ${published}`, `COPY --from=${appImage('v1', base)} /convex/app /convex/app`]);
+}
+
 // ------------------------------------------------------------------- main ---
 
 const wanted = process.argv.slice(2);
 const selected = wanted.length > 0 ? wanted : Object.keys(scenarios);
 for (const name of selected) if (!scenarios[name]) throw new Error(`unknown scenario ${name}; known: ${Object.keys(scenarios).join(', ')}`);
 
-buildImages();
-const tarballs: Tarballs = {
+log('building the package and base images');
+buildBaseImagesCarryingAppVersion();
+const tarballs: TarballsByPackage = {
   '@dev-marzahn/convex-release': packTarball('packages/convex-release'),
   'predeploy-fixture': packTarball('e2e/libs/predeploy-fixture'),
 };
 const oneshot = new Set([
-  ...(selected.includes('oneshot') || selected.includes('hooksOneshot') ? ['v1', 'v4'] : []),
+  ...(['oneshot', 'hooksOneshot', 'appVersionOneshot'].some((name) => selected.includes(name)) ? ['v1', 'v4'] : []),
   ...(selected.includes('predeployOneshot') ? ['v4', 'v5'] : []),
 ]);
 for (const version of ['v1', 'v2', 'v3', 'v4', 'v5']) {

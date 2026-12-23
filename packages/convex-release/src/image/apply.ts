@@ -89,7 +89,6 @@ export async function run(mode: Mode, settings: Settings, host: Host): Promise<v
 
 /** What the image holds. */
 export interface Release {
-  /** release.json's `version`. */
   version?: string;
   /** Whether push.relaxed.json exists: the release has migrations to run between two pushes. */
   relaxed: boolean;

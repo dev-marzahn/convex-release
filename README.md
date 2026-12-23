@@ -318,6 +318,7 @@ Both images read these from the container's environment. All are optional.
 
 | Variable                         | Effect                                                                                                                         |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `APP_VERSION`                    | The release's version, instead of your `package.json` `version`. See [The applied version](#the-applied-version).              |
 | `CONVEX_RELEASE_PRE_PUSH`        | A command to run before the first push. See [Hooks](#hooks).                                                                   |
 | `CONVEX_RELEASE_POST_APPLY`      | A command to run after the release is applied, before the container reports ready. See [Hooks](#hooks).                        |
 | `CONVEX_RELEASE_BACKUP_DIR`      | A folder to export the deployment to before migrating. See [Backups](#backups).                                                |
@@ -375,7 +376,7 @@ volumes:
 
 - **File name:** `<UTC yyyymmdd-hhmmss>-<from>-to-<to>.zip`, for example `20261118-090503-1.3.0-to-1.4.0.zip`.
   - `<from>` is the [version](#the-applied-version) the deployment last applied, or `unknown` before one is recorded.
-  - `<to>` is this image's version, or `unknown` when your `package.json` has none.
+  - `<to>` is the [version](#the-applied-version) being applied, or `unknown` when neither `APP_VERSION` nor your `package.json` gives one. Characters other than letters, digits, `.`, `_`, `+` and `-` become `_`.
 - **Format:** a `convex export` that includes file storage, the format `CONVEX_RELEASE_SNAPSHOT` imports. The image downloads it to `<file>.partial`, and renames it once the download is complete.
 - **Retention:** after writing a new backup, the image keeps the newest `CONVEX_RELEASE_BACKUP_KEEP` (default 3) and deletes the older ones. It only deletes files named like its backups; it leaves anything else in the folder alone.
 - **A failed backup** stops the start before anything is pushed, with `[convex-release] deploy failed: backup failed: <reason>`. The usual cause is a full disk. The backend writes the export to its own storage before the image downloads it, so the backend's volume needs room too.
@@ -396,11 +397,25 @@ To restore a backup, start the image on an empty volume with `CONVEX_RELEASE_SNA
 
 ### The applied version
 
-After step 6, both images record your `package.json` `version` in the deployment variable `CONVEX_RELEASE_VERSION`, carried in the image's `release.json`. If the app has no `version`, the variable is removed.
+After step 6, both images record the release's version in the deployment variable `CONVEX_RELEASE_VERSION`. When the container starts, they take the version from the first of these that has one:
 
-- Your functions read it as `process.env.CONVEX_RELEASE_VERSION`, for example to show the running release or to compare it with the latest one.
-- A pre-push hook sees the previous release's version there, and a post-apply hook sees the new one.
-- `convex-release deploy` and `dev` don't set it.
+1. The environment variable `APP_VERSION`, if it isn't empty.
+2. Your `package.json` `version`, which the build writes into the image's `release.json`.
+
+If neither has one, `CONVEX_RELEASE_VERSION` is removed.
+
+Set `APP_VERSION` on your app's image to turn a nightly into a release without a rebuild:
+
+```dockerfile
+FROM ghcr.io/you/my-app:nightly
+ENV APP_VERSION=1.4.0
+```
+
+The convex-release images can carry an `APP_VERSION` of their own. A build `FROM` any of them clears it, so your app never records convex-release's version. An `ENV APP_VERSION` in your own Dockerfile still counts.
+
+- Your functions read `process.env.CONVEX_RELEASE_VERSION`, for example to show the running release or to compare it with the latest one.
+- A pre-push hook sees the previous release's version in `CONVEX_RELEASE_VERSION`, and a post-apply hook sees the new one.
+- `convex-release deploy` and `dev` don't set `CONVEX_RELEASE_VERSION`.
 
 Give each release you ship its own version: the backups are named by it.
 

@@ -30,8 +30,11 @@ COPY packages/convex-release/package.json /convex/release-package.json
 COPY images/onbuild.sh /convex/onbuild.sh
 ENTRYPOINT ["node", "/convex/release.mjs"]
 HEALTHCHECK --interval=5s --start-period=10s --retries=1000000 CMD test -f /tmp/convex-ready
+ONBUILD ENV CONVEX_RELEASE_IMAGE_VERSION=$APP_VERSION
+ONBUILD ENV APP_VERSION=
 
 FROM combined-runtime AS combined
+ONBUILD ENV CONVEX_RELEASE_IMAGE_VERSION=$APP_VERSION
 # Runs in the app's build. The app's source is mounted for this step only, so
 # neither it nor node_modules ends up in the app image: just /convex/app.
 ONBUILD RUN --mount=type=bind,target=/convex/src,rw \
@@ -42,6 +45,7 @@ ONBUILD RUN --mount=type=bind,target=/convex/src,rw \
     --mount=type=cache,target=/root/.cache/node/corepack \
     --mount=type=cache,target=/root/.local/share/pnpm/store \
     /convex/onbuild.sh
+ONBUILD ENV APP_VERSION=
 
 FROM ${NODE_IMAGE} AS oneshot-runtime
 # Derives the admin key from the backend's INSTANCE_NAME and INSTANCE_SECRET.
@@ -52,8 +56,11 @@ COPY packages/convex-release/package.json /convex/release-package.json
 COPY images/onbuild.sh /convex/onbuild.sh
 WORKDIR /convex
 ENTRYPOINT ["node", "/convex/release.mjs"]
+ONBUILD ENV CONVEX_RELEASE_IMAGE_VERSION=$APP_VERSION
+ONBUILD ENV APP_VERSION=
 
 FROM oneshot-runtime AS oneshot
+ONBUILD ENV CONVEX_RELEASE_IMAGE_VERSION=$APP_VERSION
 ONBUILD RUN --mount=type=bind,target=/convex/src,rw \
     --mount=type=bind,from=oven/bun:1.4.4,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
     --mount=type=bind,from=node:24-trixie-slim,source=/usr/local/lib/node_modules/corepack,target=/opt/corepack \
@@ -62,3 +69,4 @@ ONBUILD RUN --mount=type=bind,target=/convex/src,rw \
     --mount=type=cache,target=/root/.cache/node/corepack \
     --mount=type=cache,target=/root/.local/share/pnpm/store \
     /convex/onbuild.sh
+ONBUILD ENV APP_VERSION=
