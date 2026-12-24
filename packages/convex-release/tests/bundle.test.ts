@@ -94,10 +94,41 @@ describe('bundleChecks', () => {
   });
 });
 
-test('refuses to bundle in an image of another convex-release version', () => {
-  const file = join(mkdtempSync(join(tmpdir(), 'convex-release-image-')), 'release-package.json');
-  writeFileSync(file, JSON.stringify({ version: '0.2.0' }));
-  expect(() => assertImageVersion('0.1.0', file)).toThrow('This image is convex-release 0.2.0, but the app has 0.1.0 installed');
-  expect(() => assertImageVersion('0.2.0', file)).not.toThrow();
-  expect(() => assertImageVersion('0.1.0', join(tmpdir(), 'missing.json'))).not.toThrow();
+describe('assertImageVersion', () => {
+  function imageBuiltFrom(version: string) {
+    const file = join(mkdtempSync(join(tmpdir(), 'convex-release-image-')), 'release-package.json');
+    writeFileSync(file, JSON.stringify({ version }));
+    return file;
+  }
+
+  test.each([undefined, ''])('an image with the stamped version %j is the version it was built from', (stamped) => {
+    const file = imageBuiltFrom('0.2.0');
+    expect(() => assertImageVersion('0.1.0', stamped, file)).toThrow('This image is convex-release 0.2.0, but the app has 0.1.0 installed');
+    expect(() => assertImageVersion('0.2.0', stamped, file)).not.toThrow();
+  });
+
+  test('a promoted image is the version it was released as', () => {
+    const file = imageBuiltFrom('0.2.0');
+    expect(() => assertImageVersion('0.3.0', '0.3.0', file)).not.toThrow();
+    expect(() => assertImageVersion('0.2.0', '0.3.0', file)).toThrow('This image is convex-release 0.3.0, but the app has 0.2.0 installed');
+  });
+
+  test('a nightly image takes the nightly package of the same commit', () => {
+    const file = imageBuiltFrom('100.3.0');
+    expect(() => assertImageVersion('100.3.1-nightly.5', '100.3.0+5.abc1234', file)).not.toThrow();
+    expect(() => assertImageVersion('100.3.1-nightly.4', '100.3.0+5.abc1234', file)).toThrow(
+      "This image is convex-release 100.3.1-nightly.5, but the app has 100.3.1-nightly.4 installed. Install @dev-marzahn/convex-release@100.3.1-nightly.5, or pull the current nightly image if the app's version is newer.",
+    );
+  });
+
+  test('an app on another tag than the image is told which image to build from', () => {
+    const file = imageBuiltFrom('100.3.0');
+    expect(() => assertImageVersion('100.3.1-nightly.5', '100.3.0', file)).toThrow(
+      'Install @dev-marzahn/convex-release@100.3.0, or build FROM the nightly image.',
+    );
+  });
+
+  test('outside a release image any version bundles', () => {
+    expect(() => assertImageVersion('0.1.0', undefined, join(tmpdir(), 'missing.json'))).not.toThrow();
+  });
 });

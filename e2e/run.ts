@@ -13,20 +13,24 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import pkg from '../packages/convex-release/package.json' with { type: 'json' };
 import {
   appImage,
   BACKEND_IMAGE,
-  BASE_IMAGE_VERSION,
   buildApp,
   buildAppFromDockerfile,
-  buildBaseImagesCarryingAppVersion,
+  buildBaseImages,
   docker,
   imageEnv,
+  imageLabel,
+  ownDockerfile,
   PACKAGE_MANAGERS,
+  packPackageAs,
   packTarball,
   PREFIX,
   ROOT,
   sh,
+  stampBaseImage,
   type Base,
   type PackageManager,
   type TarballsByPackage,
@@ -547,7 +551,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   /** The image build installs with the lockfile's package manager: npm, pnpm, Yarn 1 and Yarn 4. */
   async packageManagers() {
     for (const pm of Object.keys(PACKAGE_MANAGERS) as PackageManager[]) {
-      buildApp('v4', 'combined', tarballs, pm);
+      buildApp('v4', { base: 'combined', tarballs, pm, name: `v4-${pm}` });
       const run = await runCombined(`v4-${pm}`, `pm-${pm}`);
       expect(run.healthy, `${pm} build didn't become healthy:\n${run.log.join('\n')}`);
       await write('v4', 20);
@@ -740,9 +744,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   async appVersion() {
-    buildV1OnEarlierRelease('combined');
     buildAppVersionImages('combined');
-    expectBaseVersionKeptApart('combined');
     const start = async (version: string, recorded: string, extra: string[] = []) => {
       const run = await runCombined(version, 'data', extra);
       expect(run.healthy, `${version} failed:\n${run.log.join('\n')}`);
@@ -753,14 +755,12 @@ const scenarios: Record<string, () => Promise<void>> = {
     await write('v1', 50);
     await start('v4-nightly', NIGHTLY_VERSION, backups());
     expectOneBackup('1.0.0', NIGHTLY_VERSION);
-    await start('v4', '4.0.0');
-    await start('v4-runtime', '4.0.0');
+    await start('v4-on-release', '4.0.0');
+    await start('v4-on-release-runtime', '4.0.0');
   },
 
   async appVersionOneshot() {
-    buildV1OnEarlierRelease('oneshot');
     buildAppVersionImages('oneshot');
-    expectBaseVersionKeptApart('oneshot');
     const key = await startBackend();
     const deploy = async (version: string, recorded: string, extra: string[] = []) => {
       const result = applyOneshot(version, extra);
@@ -772,8 +772,8 @@ const scenarios: Record<string, () => Promise<void>> = {
     await write('v1', 50, key);
     await deploy('v4-nightly', NIGHTLY_VERSION, backups());
     expectOneBackup('1.0.0', NIGHTLY_VERSION);
-    await deploy('v4', '4.0.0');
-    await deploy('v4-runtime', '4.0.0');
+    await deploy('v4-on-release', '4.0.0');
+    await deploy('v4-on-release-runtime', '4.0.0');
   },
 
   /**
@@ -900,18 +900,56 @@ const scenarios: Record<string, () => Promise<void>> = {
 };
 
 function buildAppVersionImages(base: Base) {
-  buildAppFromDockerfile('v4-nightly', base, [`FROM ${appImage('v4', base)}`, `ENV APP_VERSION=${NIGHTLY_VERSION}`]);
-  buildAppFromDockerfile('v4-runtime', base, [`FROM ${PREFIX}:${base}-runtime`, `COPY --from=${appImage('v4', base)} /convex/app /convex/app`]);
+  buildV1OnEarlierRelease(base);
+  buildOnStampedImages(base, { name: 'v4-on-release', imageVersion: '9.9.9', packageVersion: '9.9.9' });
+  buildOnStampedImages(base, { name: 'v4-on-nightly', imageVersion: '9.9.9+5.abc1234', packageVersion: '9.9.10-nightly.5' });
+  buildAppFromDockerfile('v4-nightly', base, [`FROM ${appImage('v4-on-release', base)}`, `ENV APP_VERSION=${NIGHTLY_VERSION}`]);
 }
 
-function expectBaseVersionKeptApart(base: Base) {
-  for (const version of ['v4', 'v4-runtime']) {
-    const tag = appImage(version, base);
-    const kept = imageEnv(tag, 'CONVEX_RELEASE_IMAGE_VERSION');
-    const inherited = imageEnv(tag, 'APP_VERSION');
-    expect(kept === BASE_IMAGE_VERSION, `${tag}: CONVEX_RELEASE_IMAGE_VERSION is ${kept}, expected ${BASE_IMAGE_VERSION}`);
-    expect(inherited === '', `${tag}: APP_VERSION is ${inherited}, expected it empty`);
+interface StampedBuild {
+  name: string;
+  imageVersion: string;
+  packageVersion: string;
+}
+
+const packedByVersion = new Map<string, string>();
+
+function packOnce(version: string): string {
+  const tarball = packedByVersion.get(version) ?? packPackageAs(version);
+  packedByVersion.set(version, tarball);
+  return tarball;
+}
+
+function buildOnStampedImages(base: Base, { name, imageVersion, packageVersion }: StampedBuild) {
+  const matching = packOnce(packageVersion);
+  const builds = [
+    { name, dockerfile: [`FROM ${stampBaseImage(base, imageVersion)}`] },
+    { name: `${name}-runtime`, dockerfile: ownDockerfile(stampBaseImage(`${base}-runtime`, imageVersion)) },
+  ];
+  for (const build of builds) {
+    const refusal = failureOf(() => buildApp('v4', { ...build, base, tarballs }));
+    const expected = `This image is convex-release ${packageVersion}, but the app has ${pkg.version} installed`;
+    expect(refusal.includes(expected), `${build.name} with another convex-release should fail with "${expected}", got: ${refusal || 'a finished build'}`);
+    buildApp('v4', { ...build, base, tarballs: { ...tarballs, '@dev-marzahn/convex-release': matching } });
+    expectBaseVersionKeptApart(appImage(build.name, base), imageVersion);
+    log(`  ${appImage(build.name, base)}: takes convex-release ${packageVersion}, refuses ${pkg.version}`);
   }
+}
+
+function failureOf(build: () => void): string {
+  try {
+    build();
+    return '';
+  } catch (err) {
+    return String(err);
+  }
+}
+
+function expectBaseVersionKeptApart(tag: string, imageVersion: string) {
+  const kept = imageEnv(tag, 'CONVEX_RELEASE_IMAGE_VERSION');
+  expect(kept === imageVersion, `${tag}: CONVEX_RELEASE_IMAGE_VERSION is ${kept}, expected ${imageVersion}`);
+  const inherited = { env: imageEnv(tag, 'APP_VERSION'), label: imageLabel(tag, 'org.opencontainers.image.version') };
+  expect(inherited.env === '' && inherited.label === '', `${tag} shows the base image's version as its own: ${JSON.stringify(inherited)}`);
 }
 
 function buildV1OnEarlierRelease(base: Base) {
@@ -926,7 +964,8 @@ const selected = wanted.length > 0 ? wanted : Object.keys(scenarios);
 for (const name of selected) if (!scenarios[name]) throw new Error(`unknown scenario ${name}; known: ${Object.keys(scenarios).join(', ')}`);
 
 log('building the package and base images');
-buildBaseImagesCarryingAppVersion();
+buildBaseImages();
+sh('bun', ['run', 'build'], { cwd: ROOT });
 const tarballs: TarballsByPackage = {
   '@dev-marzahn/convex-release': packTarball('packages/convex-release'),
   'predeploy-fixture': packTarball('e2e/libs/predeploy-fixture'),
@@ -936,8 +975,8 @@ const oneshot = new Set([
   ...(selected.includes('predeployOneshot') ? ['v4', 'v5'] : []),
 ]);
 for (const version of ['v1', 'v2', 'v3', 'v4', 'v5']) {
-  buildApp(version, 'combined', tarballs);
-  if (oneshot.has(version)) buildApp(version, 'oneshot', tarballs);
+  buildApp(version, { base: 'combined', tarballs });
+  if (oneshot.has(version)) buildApp(version, { base: 'oneshot', tarballs });
 }
 log('built fixture apps v1-v5');
 
@@ -954,6 +993,6 @@ for (const name of selected) {
   }
 }
 removeAll();
-for (const tarball of Object.values(tarballs)) rmSync(dirname(tarball), { recursive: true, force: true });
+for (const tarball of [...Object.values(tarballs), ...packedByVersion.values()]) rmSync(dirname(tarball), { recursive: true, force: true });
 log(`\n${selected.length - failures.length}/${selected.length} scenarios passed${failures.length ? `; failed: ${failures.join(', ')}` : ''}`);
 process.exit(failures.length ? 1 : 0);

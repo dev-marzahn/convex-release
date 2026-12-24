@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import pkg from '../package.json' with { type: 'json' };
 import { writeGenerated } from './codegen.ts';
 import { convexBin } from './convex-cli.ts';
+import { imageTag, packageVersionOfImage } from './images.ts';
 import { assertSelfContained, collectAll, discoverChecks, type Log } from './predeploy.ts';
 import type { Project } from './project.ts';
 import { copyProject } from './relaxed.ts';
@@ -84,17 +85,20 @@ export const IMAGE_PACKAGE_FILE = '/convex/release-package.json';
  * In a release image, the app's convex-release writes the bundle and the
  * image's entrypoint applies it, so both have to be the same version.
  */
-export function assertImageVersion(ownVersion: string, imagePackageFile = IMAGE_PACKAGE_FILE): void {
+export function assertImageVersion(ownVersion: string, stampedVersion: string | undefined, imagePackageFile = IMAGE_PACKAGE_FILE): void {
   if (!existsSync(imagePackageFile)) return;
-  const image = (JSON.parse(readFileSync(imagePackageFile, 'utf8')) as { version: string }).version;
+  const builtInVersion = (JSON.parse(readFileSync(imagePackageFile, 'utf8')) as { version: string }).version;
+  const image = packageVersionOfImage(stampedVersion || builtInVersion);
   if (image === ownVersion) return;
+  const ownTag = imageTag(ownVersion);
+  const matchingImage = ownTag === imageTag(image) ? `pull the current ${ownTag} image if the app's version is newer` : `build FROM the ${ownTag} image`;
   throw new Error(
-    `This image is convex-release ${image}, but the app has ${ownVersion} installed. Build FROM the ${ownVersion} image, or install @dev-marzahn/convex-release@${image}.`,
+    `This image is convex-release ${image}, but the app has ${ownVersion} installed. Install @dev-marzahn/convex-release@${image}, or ${matchingImage}.`,
   );
 }
 
 export async function bundle(project: Project, outDir: string, options: BundleChecksOptions = {}): Promise<BundleResult> {
-  assertImageVersion(pkg.version);
+  assertImageVersion(pkg.version, process.env.CONVEX_RELEASE_IMAGE_VERSION);
   const { migrations, seeds } = writeGenerated(project);
   mkdirSync(outDir, { recursive: true });
   const checks = await bundleChecks(project, outDir, options);

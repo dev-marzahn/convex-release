@@ -4,6 +4,15 @@ This project follows [Epoch Semantic Versioning](https://antfu.me/posts/epoch-se
 
 ## Unreleased
 
+- Nightly builds of `main` that passed the end-to-end tests: the package is on npm under the tag `next` (`npm install @dev-marzahn/convex-release@next`), and the images have the tags `nightly` and `nightly-runtime`. A nightly package builds with the nightly images, and `init --docker` and `build --oneshot` from one use the tag `nightly`. They replace the `-next.N` prereleases.
+- The images' tag `latest-runtime` replaces `runtime`, which stays on 100.3.0 and no longer moves. Change `runtime` to `latest-runtime` if you use it.
+- The images also have shorter version tags, `X.Y` and `X`, for the newest release that starts with those numbers, each also with `-runtime`.
+- When an image and the app's installed package have different versions, the build error names the package version to install and the image tag to use.
+- An app's image no longer inherits the label `org.opencontainers.image.version` from the convex-release image it's built on.
+- The convex-release images set the label `org.opencontainers.image.revision` to the convex-release commit they're built from. An app's image inherits it, and `org.opencontainers.image.source` as before, so set your own.
+- The convex-release images set the environment variable `APP_CHANNEL` to `release` or `nightly`. An app's image inherits it, so set your own if your hooks read it.
+- Each release has a GitHub release, with notes from the commit messages.
+
 ## 100.3.0 (2026-12-23)
 
 - Both images apply a release under the version in the environment variable `APP_VERSION`, when it's set and not empty: `CONVEX_RELEASE_VERSION` and the backup's file name carry it. Without it, the version still comes from the app's `package.json`. Setting it on a nightly image makes that image a release without a rebuild. A build `FROM` any of the four images clears the value the base image carries.

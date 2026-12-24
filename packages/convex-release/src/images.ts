@@ -1,6 +1,3 @@
-// The published base images, at the version of this package. An app built
-// with convex-release x.y.z uses the images of x.y.z, so the build-time bundle
-// and the entrypoint always come from the same release.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -8,9 +5,19 @@ import pkg from '../package.json' with { type: 'json' };
 import type { Project } from './project.ts';
 
 /** The default: the Convex backend plus the release entrypoint. */
-export const IMAGE = `ghcr.io/dev-marzahn/convex-release:${pkg.version}`;
+export const IMAGE = `ghcr.io/dev-marzahn/convex-release:${imageTag(pkg.version)}`;
 /** Releases to a separate backend and exits. */
-export const ONESHOT_IMAGE = `ghcr.io/dev-marzahn/convex-release-oneshot:${pkg.version}`;
+export const ONESHOT_IMAGE = `ghcr.io/dev-marzahn/convex-release-oneshot:${imageTag(pkg.version)}`;
+
+export function imageTag(packageVersion: string): string {
+  return /-nightly\.\d+$/.test(packageVersion) ? 'nightly' : packageVersion;
+}
+
+export function packageVersionOfImage(imageVersion: string): string {
+  const nightly = /^(?<minorLine>\d+\.\d+)\.(?<patch>\d+)\+(?<commitsSinceRelease>\d+)\.[0-9a-f]+$/.exec(imageVersion)?.groups;
+  if (!nightly) return imageVersion;
+  return `${nightly.minorLine}.${Number(nightly.patch) + 1}-nightly.${nightly.commitsSinceRelease}`;
+}
 
 /** `<name>:<version>` from the app's package.json, as Docker accepts it. */
 export function appImageName(project: Project, suffix = ''): string {

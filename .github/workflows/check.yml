@@ -1,0 +1,27 @@
+name: Check
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    permissions:
+      contents: read
+      issues: write
+    uses: dev-marzahn/conventions/.github/workflows/command-check.yml@107.2.0
+    with:
+      bun-version: '1.4.4'
+      node-version: '24'
+      run: |
+        bun run build
+        bunx vp test run --root packages/convex-release --reporter=default --reporter="$FLAKY_TESTS_REPORTER" --exclude tests/readme.test.ts --exclude tests/bundle.test.ts
+      packages: packages/convex-release
+      run-after: |
+        bunx vp test run --root packages/convex-release tests/readme.test.ts tests/bundle.test.ts
+        bunx vp check
+        cd examples/basic
+        node ../../packages/convex-release/dist/cli.mjs verify --base "$BASE_SHA"
