@@ -86,7 +86,7 @@
     },
     "packages/convex-release": {
       "name": "@dev-marzahn/convex-release",
-      "version": "100.3.0",
+      "version": "100.4.0",
       "bin": {
         "convex-release": "./dist/cli.mjs",
       },
