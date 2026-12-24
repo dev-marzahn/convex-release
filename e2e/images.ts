@@ -1,12 +1,11 @@
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const PREFIX = 'convex-release-e2e';
-export const BASE_IMAGE_VERSION = '9.9.9';
 
 export function sh(cmd: string, args: string[], options: SpawnSyncOptions = {}): string {
   const result = spawnSync(cmd, args, { encoding: 'utf8', ...options });
@@ -15,25 +14,61 @@ export function sh(cmd: string, args: string[], options: SpawnSyncOptions = {}):
 }
 export const docker = (...args: string[]) => sh('docker', args);
 
-const DOCKERFILE = readFileSync(join(ROOT, 'images/Dockerfile'), 'utf8');
-export const BACKEND_IMAGE = /^ARG BACKEND_IMAGE=(\S+)$/m.exec(DOCKERFILE)![1]!;
+const DOCKERFILE = join(ROOT, 'images/Dockerfile');
+export const BACKEND_IMAGE = /^ARG BACKEND_IMAGE=(\S+)$/m.exec(readFileSync(DOCKERFILE, 'utf8'))![1]!;
 
 export type Base = 'combined' | 'oneshot';
+export type BaseTarget = Base | `${Base}-runtime`;
 
-export function buildBaseImagesCarryingAppVersion() {
-  sh('bun', ['run', 'build'], { cwd: ROOT });
-  const input = DOCKERFILE.replaceAll(/^FROM \S+ AS (?:combined|oneshot)(?:-runtime)?$/gm, `$&\nENV APP_VERSION=${BASE_IMAGE_VERSION}`);
-  for (const target of ['combined', 'combined-runtime', 'oneshot', 'oneshot-runtime']) {
-    const tag = `${PREFIX}:${target}`;
-    sh('docker', ['build', '-q', '-f', '-', '--target', target, '-t', tag, ROOT], { input });
-    if (imageEnv(tag, 'APP_VERSION') !== BASE_IMAGE_VERSION) throw new Error(`${tag} doesn't carry APP_VERSION=${BASE_IMAGE_VERSION}`);
-  }
+const baseImage = (target: BaseTarget) => `${PREFIX}:${target}`;
+
+export function buildBaseImages() {
+  for (const target of ['combined', 'combined-runtime', 'oneshot', 'oneshot-runtime'] satisfies BaseTarget[])
+    docker('build', '-q', '-f', DOCKERFILE, '--target', target, '-t', baseImage(target), ROOT);
 }
+
+interface ImageConfig {
+  Env: string[];
+  Labels: Record<string, string>;
+  OnBuild: string[];
+}
+
+const imageConfig = (tag: string) => JSON.parse(docker('image', 'inspect', '-f', '{{json .Config}}', tag)) as ImageConfig;
 
 export function imageEnv(tag: string, name: string): string | undefined {
-  const env = JSON.parse(docker('image', 'inspect', '-f', '{{json .Config.Env}}', tag)) as string[];
-  return env.find((entry) => entry.startsWith(`${name}=`))?.slice(name.length + 1);
+  return imageConfig(tag)
+    .Env.find((entry) => entry.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
 }
+
+export const imageLabel = (tag: string, name: string): string | undefined => imageConfig(tag).Labels[name];
+
+export function stampBaseImage(target: BaseTarget, version: string): string {
+  const source = baseImage(target);
+  const stamped = `${source}-${version.replace('+', '_')}`;
+  const keepBuildStepsThatCommitDrops = imageConfig(source).OnBuild.flatMap((step) => ['--change', `ONBUILD ${step}`]);
+  const container = docker('create', source).trim();
+  try {
+    const versionChanges = ['--change', `ENV APP_VERSION=${version}`, '--change', `LABEL org.opencontainers.image.version=${version}`];
+    docker('commit', ...versionChanges, ...keepBuildStepsThatCommitDrops, container, stamped);
+  } finally {
+    docker('rm', '-v', container);
+  }
+  return stamped;
+}
+
+export const ownDockerfile = (runtimeImage: string) => [
+  'FROM oven/bun:1.4.4 AS deps',
+  'WORKDIR /app',
+  'COPY . .',
+  'RUN bun install',
+  `FROM ${runtimeImage} AS bundle`,
+  'COPY --from=deps /app /app',
+  'WORKDIR /app',
+  'RUN node_modules/.bin/convex-release bundle /convex/app',
+  `FROM ${runtimeImage}`,
+  'COPY --from=bundle /convex/app/ /convex/app/',
+];
 
 export const appImage = (version: string, base: Base = 'combined') => `${PREFIX}-app:${version}${base === 'oneshot' ? '-oneshot' : ''}`;
 
@@ -69,25 +104,48 @@ export type PackageManager = keyof typeof PACKAGE_MANAGERS;
 
 export type TarballsByPackage = Record<string, string>;
 
-export function packTarball(workspaceDir: string): string {
+const PACKAGE_DIR = 'packages/convex-release';
+
+export function packTarball(workspaceDir: string, checkout = ROOT): string {
   const out = mkdtempSync(join(tmpdir(), `${PREFIX}-pack-`));
-  sh('bun', ['pm', 'pack', '--destination', out, '--quiet'], { cwd: join(ROOT, workspaceDir) });
+  sh('bun', ['pm', 'pack', '--destination', out, '--quiet'], { cwd: join(checkout, workspaceDir) });
   const file = sh('ls', [out]).trim().split('\n')[0]!;
   return join(out, file);
 }
 
-export function buildApp(version: string, base: Base, tarballs: TarballsByPackage, pm?: PackageManager) {
-  const context = mkdtempSync(join(tmpdir(), `${PREFIX}-${version}-`));
+export function packPackageAs(version: string): string {
+  const checkout = mkdtempSync(join(tmpdir(), `${PREFIX}-checkout-`));
+  try {
+    cpSync(ROOT, checkout, { recursive: true, filter: (src) => !['node_modules', 'dist', '.git'].includes(basename(src)) });
+    sh('bun', ['install', '--frozen-lockfile'], { cwd: checkout });
+    const manifest = join(checkout, PACKAGE_DIR, 'package.json');
+    writeFileSync(manifest, JSON.stringify({ ...(JSON.parse(readFileSync(manifest, 'utf8')) as object), version }));
+    sh('bun', ['run', 'build'], { cwd: join(checkout, PACKAGE_DIR) });
+    return packTarball(PACKAGE_DIR, checkout);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+}
+
+interface AppBuild {
+  base: Base;
+  tarballs: TarballsByPackage;
+  name?: string;
+  dockerfile?: string[];
+  pm?: PackageManager;
+}
+
+export function buildApp(fixture: string, { base, tarballs, name = fixture, dockerfile = [`FROM ${baseImage(base)}`], pm }: AppBuild) {
+  const context = mkdtempSync(join(tmpdir(), `${PREFIX}-${name}-`));
   const setup: PackageManagerSetup | undefined = pm && PACKAGE_MANAGERS[pm];
   try {
-    cpSync(join(ROOT, 'e2e/apps', version), context, { recursive: true, filter: (src) => !src.includes('node_modules') });
+    cpSync(join(ROOT, 'e2e/apps', fixture), context, { recursive: true, filter: (src) => !src.includes('node_modules') });
     writeStandaloneManifest(context, tarballs, setup);
     for (const [file, content] of Object.entries(setup?.files ?? {})) writeFileSync(join(context, file), content);
     if (setup) writeLockfile(context, setup.lockCommand);
-    writeFileSync(join(context, 'Dockerfile'), `FROM ${PREFIX}:${base}\n`);
+    writeFileSync(join(context, 'Dockerfile'), dockerfile.join('\n'));
     writeFileSync(join(context, '.dockerignore'), 'node_modules\n');
-    const tag = appImage(pm ? `${version}-${pm}` : version, base);
-    docker('build', pm ? '--progress=plain' : '-q', '-t', tag, context);
+    docker('build', '--progress=plain', '-t', appImage(name, base), context);
   } finally {
     rmSync(context, { recursive: true, force: true });
   }
