@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vite-plus/test';
 
 import {
   apiSpecIdentifier,
@@ -261,25 +261,32 @@ describe('runChecks', () => {
   });
 
   test('a query still in flight when the time limit kills the runner settles without an error', async () => {
+    const timeoutMs = 200;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
     let settled = false;
     const transport: PredeployTransport = {
-      query: () =>
-        new Promise((resolve) =>
+      query: () => {
+        const late = new Promise((resolve) =>
           setTimeout(() => {
             settled = true;
             resolve('late');
-          }, 400),
-        ),
+          }, 2 * timeoutMs),
+        );
+        vi.advanceTimersByTime(timeoutMs);
+        return late;
+      },
     };
     const check = {
       ...checkModule('export const protocol = 1; export function check({ query }) { return query({ path: "a:b" }); }'),
       protocol: 1,
       facts: null,
     };
-    expect(await runChecks([check], transport, options({ timeoutMs: 200 }))).toEqual([
+    expect(await runChecks([check], transport, options({ timeoutMs }))).toEqual([
       { packageName: 'lib', state: 'failed', message: 'timed out after 0.2 seconds' },
     ]);
-    await new Promise((r) => setTimeout(r, 400));
+    vi.advanceTimersByTime(timeoutMs);
+    await new Promise((r) => setImmediate(r));
     expect(settled).toBe(true);
   });
 });
