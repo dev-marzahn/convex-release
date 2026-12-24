@@ -4,6 +4,8 @@ This project follows [Epoch Semantic Versioning](https://antfu.me/posts/epoch-se
 
 ## Unreleased
 
+## 100.4.0 (2026-12-24)
+
 - Nightly builds of `main` that passed the end-to-end tests: the package is on npm under the tag `next` (`npm install @dev-marzahn/convex-release@next`), and the images have the tags `nightly` and `nightly-runtime`. A nightly package builds with the nightly images, and `init --docker` and `build --oneshot` from one use the tag `nightly`. They replace the `-next.N` prereleases.
 - The images' tag `latest-runtime` replaces `runtime`, which stays on 100.3.0 and no longer moves. Change `runtime` to `latest-runtime` if you use it.
 - The images also have shorter version tags, `X.Y` and `X`, for the newest release that starts with those numbers, each also with `-runtime`.
