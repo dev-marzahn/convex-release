@@ -1,7 +1,7 @@
 # convex-release
 
 [![npm](https://img.shields.io/npm/v/@dev-marzahn/convex-release)](https://www.npmjs.com/package/@dev-marzahn/convex-release)
-[![CI](https://github.com/dev-marzahn/convex-release/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-marzahn/convex-release/actions/workflows/ci.yml)
+[![Check](https://github.com/dev-marzahn/convex-release/actions/workflows/check.yml/badge.svg)](https://github.com/dev-marzahn/convex-release/actions/workflows/check.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue)](https://github.com/dev-marzahn/convex-release/blob/main/LICENSE)
 
 Versioned data migrations for [Convex](https://convex.dev), and Docker images that run them when a self-hosted app starts.
@@ -231,7 +231,7 @@ For Yarn, the build needs two things:
 - With Yarn 2 or later, `nodeLinker: node-modules` in `.yarnrc.yml`.
 - `convex-helpers` in your dependencies, since Yarn doesn't install peer dependencies. `init` adds it.
 
-The image tag has to match the `@dev-marzahn/convex-release` version you have installed, and the build fails when it doesn't. `init --docker` writes the matching tag; change it when you update the package.
+The image has to be the same version as the `@dev-marzahn/convex-release` package you have installed, and the build fails when it isn't. `init --docker` writes the matching [tag](#image-tags); change it when you update the package. The tags in this README can be one release behind, so use your installed version in their place.
 
 Build the image with `convex-release build` or `docker build .` and push it to your registry, or let the [`image.yml` workflow](#ci) do both.
 
@@ -257,6 +257,24 @@ volumes:
 To upgrade, change the tag and run `docker compose up -d`. A tag older than the data makes the container exit before it pushes anything; go back to the newer tag. A failing [predeploy check](#predeploy-checks) does the same. Once you've confirmed the release is safe anyway, set `CONVEX_RELEASE_SKIP_CHECKS` to the package names to skip, comma-separated.
 
 If a migration throws in the container, the container stops its backend and exits with code 1, and `restart: unless-stopped` retries it on every start. Unlike with `convex-release deploy`, your whole app is down until a start succeeds, not just the new code. The logs show `[convex-release] deploy failed:` with the error; fix the migration in the same file and ship a new tag. To have a copy of the data from before the upgrade, set [`CONVEX_RELEASE_BACKUP_DIR`](#backups).
+
+### Image tags
+
+`ghcr.io/dev-marzahn/convex-release` and `ghcr.io/dev-marzahn/convex-release-oneshot` have the same tags, for amd64 and arm64:
+
+| Tag       | With `-runtime`   | Points to                                  |
+| --------- | ----------------- | ------------------------------------------ |
+| `X.Y.Z`   | `X.Y.Z-runtime`   | That release. It never moves.              |
+| `X.Y`     | `X.Y-runtime`     | The newest release that starts with `X.Y`. |
+| `X`       | `X-runtime`       | The newest release that starts with `X`.   |
+| `latest`  | `latest-runtime`  | The newest release.                        |
+| `nightly` | `nightly-runtime` | The newest [nightly](#nightlies).          |
+
+Releases up to 100.3.0 have only their full version, also with `-runtime`, and the tags `latest` and `runtime`.
+
+The [`-runtime` tags](#your-own-dockerfile) are for your own Dockerfile. `latest-runtime` replaces the tag `runtime`, which stays on 100.3.0 and no longer moves.
+
+Use the full version in your `Dockerfile`. The other tags move to a newer version, and the build then fails until you update the package too.
 
 ### One-shot image
 
@@ -311,6 +329,14 @@ RUN node_modules/.bin/convex-release bundle /convex/app
 FROM ghcr.io/dev-marzahn/convex-release:100.3.0-runtime
 COPY --from=bundle /convex/app/ /convex/app/
 ```
+
+Use the same tag in both `FROM` lines. `bundle` fails when the first image's version isn't the one your app has installed; nothing checks the second.
+
+Your image also gets metadata from the convex-release image it's built on. For `APP_VERSION`, see [The applied version](#the-applied-version).
+
+- The label `org.opencontainers.image.version` is emptied. Set it to your app's version.
+- The labels `org.opencontainers.image.revision` and `org.opencontainers.image.source` are inherited, and name convex-release's commit and repository. Set both to your own.
+- The environment variable `APP_CHANNEL` is inherited, and says whether the convex-release image is a `release` or a `nightly`. Set your own if your hooks read it.
 
 ### Settings
 
@@ -554,6 +580,16 @@ The export holds the migrations component's records too, so the rehearsal runs t
 ## Versioning
 
 Releases follow [Epoch Semantic Versioning](https://antfu.me/posts/epoch-semver): the first number is `EPOCH * 100 + MAJOR`, starting at epoch 1, and any change to it can break your app. Minor and patch releases don't. See the [changelog](https://github.com/dev-marzahn/convex-release/blob/main/CHANGELOG.md).
+
+### Nightlies
+
+A nightly is a build of `main` that passed the end-to-end tests. The package is on npm under the tag `next`, with a version like `100.3.1-nightly.5`, and the images have the tags `nightly` and `nightly-runtime`:
+
+```sh
+npm install @dev-marzahn/convex-release@next
+```
+
+Use the two together: with a nightly package installed, build `FROM` a `nightly` image. `init --docker` and `build --oneshot` from a nightly package do. Each nightly replaces the image before it, so the build fails once a newer one is out. Then install `@next` again and pull the image, or build with `docker build --pull .`.
 
 ## Contributing
 
