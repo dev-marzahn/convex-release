@@ -13,7 +13,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@107.4.0
+    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@108.0.0
     with:
       bun-version: '1.4.4'
       node-version: '24'
@@ -29,13 +29,13 @@ jobs:
     if: needs.tests.outputs.tested == 'true'
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@107.4.0
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@108.0.0
   images:
     needs: version
     permissions:
       contents: read
       packages: write
-    uses: dev-marzahn/conventions/.github/workflows/docker-images.yml@107.4.0
+    uses: dev-marzahn/conventions/.github/workflows/docker-images.yml@108.0.0
     with:
       version: ${{ needs.version.outputs.version }}
       channel: nightly
@@ -68,7 +68,7 @@ jobs:
     needs: version
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/npm-package.yml@107.4.0
+    uses: dev-marzahn/conventions/.github/workflows/npm-package.yml@108.0.0
     with:
       package: packages/convex-release
       version: ${{ needs.version.outputs.version }}
@@ -76,7 +76,7 @@ jobs:
     needs: [version, images, package]
     permissions:
       contents: write
-    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@107.4.0
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@108.0.0
     with:
       channel: nightly
       built-version: ${{ needs.version.outputs.version }}
@@ -85,7 +85,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: dev-marzahn/conventions/.github/workflows/tag-docker-images.yml@107.4.0
+    uses: dev-marzahn/conventions/.github/workflows/tag-docker-images.yml@108.0.0
     with:
       channel: nightly
   npm:
@@ -93,8 +93,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: dev-marzahn/conventions/.github/workflows/npm-publish.yml@107.4.0
+    uses: dev-marzahn/conventions/.github/workflows/npm-publish.yml@108.0.0
     with:
       channel: nightly
       version: ${{ needs.package.outputs.version }}
-      environment: canary
