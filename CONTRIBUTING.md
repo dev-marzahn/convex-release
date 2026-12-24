@@ -44,11 +44,11 @@ The images' start-up sequence lives in `src/image/apply.ts`, with the steps inje
 
 ## Checks and nightlies
 
-The workflows in `.github/workflows` call the [shared workflows](https://github.com/dev-marzahn/conventions/blob/107.2.0/docs/workflows.md) of dev-marzahn/conventions.
+The workflows in `.github/workflows` call the [shared workflows](https://github.com/dev-marzahn/conventions/blob/107.3.0/docs/workflows.md) of dev-marzahn/conventions.
 
 A pull request needs two checks to merge:
 
-- **`check / Run fastCheck`** builds the package, then runs the unit tests, `vp check`, and `convex-release verify` on `examples/basic`, which fails if a shipped migration of the example was removed or renumbered. It runs again in the merge queue and on `main`. A failed test that your change can't reach can count as flaky: it then gets an issue labelled `flaky-test` and doesn't fail the check. Two exceptions: on a pull request from a fork, where GitHub limits the token to reading, any failed test fails the check, and a failure in `readme.test.ts` or `bundle.test.ts` never counts as flaky. [Flaky tests](https://github.com/dev-marzahn/conventions/blob/107.2.0/docs/workflows.md#flaky-tests) has the rules.
+- **`check / Run fastCheck`** builds the package, then runs the unit tests, `vp check`, and `convex-release verify` on `examples/basic`, which fails if a shipped migration of the example was removed or renumbered. It runs again in the merge queue and on `main`. A failed test that your change can't reach can count as flaky: it then gets an issue labelled `flaky-test` and doesn't fail the check. Two exceptions: on a pull request from a fork, where GitHub limits the token to reading, any failed test fails the check, and a failure in `readme.test.ts` or `bundle.test.ts` never counts as flaky. [Flaky tests](https://github.com/dev-marzahn/conventions/blob/107.3.0/docs/workflows.md#flaky-tests) has the rules.
 - **`pr-size / Count changed lines`** fails above 1,500 changed lines, not counting tests and lockfiles. Split a larger pull request. For a mechanical change, such as a rename, a maintainer can add the label `oversize`; say why in the description.
 
 Two workflows run every night on `main`. A maintainer can also start either by hand in the **Actions** tab:
@@ -75,18 +75,23 @@ A release is a nightly that passed, published under a version of its own. No com
    The [release workflow](.github/workflows/release.yml) checks that a nightly passed on the commit and that the version is higher than the last release's. Then it:
    - puts the version on the nightly's four images, without building them again
    - builds the package from the nightly's commit with the new version
-   - tags the commit `v<version>` and publishes the GitHub release, with notes from the commit messages
+   - writes the release notes from the commit messages
+
+   If it stops with an error, here or after the review, look its message up in [When a promotion is refused](https://github.com/dev-marzahn/conventions/blob/107.3.0/docs/workflows.md#when-a-promotion-is-refused).
+
+4. The run now waits for a review in the GitHub environment `release`. Of the new version, only the images are public so far, and only under their digests: there is no tag, no GitHub release and nothing on npm. A required reviewer of `release` opens the run, reads the notes in its summary under **Prepare the release**, chooses **Review deployments**, selects `release`, and then chooses **Approve and deploy**. **Reject** stops the release; [When a release is rejected or expires](https://github.com/dev-marzahn/conventions/blob/107.3.0/docs/workflows.md#when-a-release-is-rejected-or-expires) says how to start it again.
+
+   After the approval, the run:
+   - tags the commit `v<version>` and publishes the GitHub release
    - moves the [image tags](README.md#image-tags)
    - stages the package on npm
 
-   If it stops with an error, look its message up in [When a promotion is refused](https://github.com/dev-marzahn/conventions/blob/107.2.0/docs/workflows.md#when-a-promotion-is-refused).
-
-4. When the run has finished, approve the staged version with 2FA under **Staged Packages** on [npmjs.com](https://www.npmjs.com), or with `npm stage approve <id>`. It goes live on approval. The images are public before that, so approve it soon.
-5. After the release, open a pull request that:
+5. When the run has finished, a maintainer of the npm package approves the staged version with 2FA under **Staged Packages** on [npmjs.com](https://www.npmjs.com), or with `npm stage approve <id>`. This is a second approval, separate from the review on GitHub, and the package goes live with it. The GitHub release and the image tags are public before that, so approve it soon.
+6. After the release, open a pull request that:
    - sets `version` in `packages/convex-release/package.json` to the released version, and updates `bun.lock` with `bun install`
    - sets the version in README.md's image tags to it, only where it follows `convex-release:` or `convex-release-oneshot:` (a unit test checks that these match `package.json`). Other mentions of a version, such as the release `runtime` stays on, don't change.
    - moves the changelog entries that the release contains from "Unreleased" to a heading with the version and its date
 
 The release itself reads none of these: the workflow sets the package's version when it builds. The README on npm comes from the nightly's commit, so it shows the image tags of the release before.
 
-The shared workflows' docs have more on [promoting a nightly](https://github.com/dev-marzahn/conventions/blob/107.2.0/docs/workflows.md#promoting-a-nightly), [npm packages](https://github.com/dev-marzahn/conventions/blob/107.2.0/docs/workflows.md#releasing-an-npm-package) and [Docker images](https://github.com/dev-marzahn/conventions/blob/107.2.0/docs/workflows.md#docker-images).
+The shared workflows' docs have more on [promoting a nightly](https://github.com/dev-marzahn/conventions/blob/107.3.0/docs/workflows.md#promoting-a-nightly), [npm packages](https://github.com/dev-marzahn/conventions/blob/107.3.0/docs/workflows.md#releasing-an-npm-package) and [Docker images](https://github.com/dev-marzahn/conventions/blob/107.3.0/docs/workflows.md#docker-images).
