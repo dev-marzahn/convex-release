@@ -44,11 +44,11 @@ The images' start-up sequence lives in `src/image/apply.ts`, with the steps inje
 
 ## Checks and nightlies
 
-The workflows in `.github/workflows` call the [shared workflows](https://github.com/dev-marzahn/conventions/blob/108.0.0/docs/workflows.md) of dev-marzahn/conventions.
+The workflows in `.github/workflows` call the [shared workflows](https://github.com/dev-marzahn/conventions/blob/108.1.0/docs/workflows.md) of dev-marzahn/conventions.
 
 A pull request needs two checks to merge:
 
-- **`check / Run fastCheck`** builds the package, then runs the unit tests, `vp check`, and `convex-release verify` on `examples/basic`, which fails if a shipped migration of the example was removed or renumbered. It runs again in the merge queue and on `main`. A failed test that your change can't reach can count as flaky: it then gets an issue labelled `flaky-test` and doesn't fail the check. Two exceptions: on a pull request from a fork, where GitHub limits the token to reading, any failed test fails the check, and a failure in `readme.test.ts` or `bundle.test.ts` never counts as flaky. [Flaky tests](https://github.com/dev-marzahn/conventions/blob/108.0.0/docs/workflows.md#flaky-tests) has the rules.
+- **`check / Run fastCheck`** builds the package, then runs the unit tests, `vp check`, and `convex-release verify` on `examples/basic`, which fails if a shipped migration of the example was removed or renumbered. It runs again in the merge queue and on `main`. A failed test that your change can't reach can count as flaky: it then gets an issue labelled `flaky-test` and doesn't fail the check. Two exceptions: on a pull request from a fork, where GitHub limits the token to reading, any failed test fails the check, and a failure in `readme.test.ts` or `bundle.test.ts` never counts as flaky. [Flaky tests](https://github.com/dev-marzahn/conventions/blob/108.1.0/docs/workflows.md#flaky-tests) has the rules.
 - **`pr-size / Count changed lines`** fails above 1,500 changed lines, not counting tests and lockfiles. Split a larger pull request. For a mechanical change, such as a rename, a maintainer can add the label `oversize`; say why in the description.
 
 Two workflows run every night on `main`. A maintainer can also start either by hand in the **Actions** tab:
@@ -77,9 +77,9 @@ A release is a nightly that passed, published under a version of its own. No com
    - builds the package from the nightly's commit with the new version
    - writes the release notes from the commit messages
 
-   If it stops with an error, here or after the review, look its message up in [When a promotion is refused](https://github.com/dev-marzahn/conventions/blob/108.0.0/docs/workflows.md#when-a-promotion-is-refused).
+   If it stops with an error, here or after the review, look its message up in [When a promotion is refused](https://github.com/dev-marzahn/conventions/blob/108.1.0/docs/workflows.md#when-a-promotion-is-refused).
 
-4. The run now waits for a review in the GitHub environment `release`. Of the new version, only the images are public so far, and only under their digests: there is no tag, no GitHub release and nothing on npm. A required reviewer of `release` opens the run, reads the notes in its summary under **Prepare the release**, chooses **Review deployments**, selects `release`, and then chooses **Approve and deploy**. **Reject** stops the release; [When a release is rejected or expires](https://github.com/dev-marzahn/conventions/blob/108.0.0/docs/workflows.md#when-a-release-is-rejected-or-expires) says how to start it again.
+4. The run now waits for a review in the GitHub environment `release`. Of the new version, only the images are public so far, and only under their digests: there is no tag, no GitHub release and nothing on npm. A required reviewer of `release` opens the run, reads the notes in its summary under **Prepare the release**, chooses **Review deployments**, selects `release`, and then chooses **Approve and deploy**. **Reject** stops the release; [When a release is rejected or expires](https://github.com/dev-marzahn/conventions/blob/108.1.0/docs/workflows.md#when-a-release-is-rejected-or-expires) says how to start it again.
 
    After the approval, the run:
    - tags the commit `v<version>` and publishes the GitHub release
@@ -94,4 +94,4 @@ A release is a nightly that passed, published under a version of its own. No com
 
 The release itself reads none of these: the workflow sets the package's version when it builds. The README on npm comes from the nightly's commit, so it shows the image tags of the release before.
 
-The shared workflows' docs have more on [promoting a nightly](https://github.com/dev-marzahn/conventions/blob/108.0.0/docs/workflows.md#promoting-a-nightly), [npm packages](https://github.com/dev-marzahn/conventions/blob/108.0.0/docs/workflows.md#releasing-an-npm-package) and [Docker images](https://github.com/dev-marzahn/conventions/blob/108.0.0/docs/workflows.md#docker-images).
+The shared workflows' docs have more on [promoting a nightly](https://github.com/dev-marzahn/conventions/blob/108.1.0/docs/workflows.md#promoting-a-nightly), [npm packages](https://github.com/dev-marzahn/conventions/blob/108.1.0/docs/workflows.md#releasing-an-npm-package) and [Docker images](https://github.com/dev-marzahn/conventions/blob/108.1.0/docs/workflows.md#docker-images).
